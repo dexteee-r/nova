@@ -1,7 +1,7 @@
 {
   "name": "nova",
   "productName": "Nova",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Nova — générateur d'images et de vidéos IA (kie.ai, paiement à l'usage)",
   "main": "src/main.js",
   "scripts": {

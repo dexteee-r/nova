@@ -59,6 +59,7 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('prompt').value = 'test'`);
 
     assert.match(await text('costHint'), /0,02 \$ · 4 crédits/);
+    await until('ouverture finie', () => js(`getComputedStyle(document.querySelector('.action-bar')).opacity === '1'`));
     await shot('1-image');
     step('démarrage : image, coût affiché');
 
@@ -120,8 +121,18 @@ app.whenReady().then(async () => {
     assert.match(await text('modeHint'), /Kling/);
     assert.match(await text('costHint'), /90,8 crédits/); // 4 s x 22,7
     await add('autre/photo.png');
-    assert.ok(await js(`document.getElementById('costHint').getBoundingClientRect().bottom <= innerHeight`), 'coût caché sous la fenêtre');
     await shot('8-remplacer-precis');
+    // Plus petite taille permise : le prix et le bouton doivent rester visibles sans défiler.
+    const win = BrowserWindow.getAllWindows()[0];
+    const size = win.getSize();
+    win.setSize(...win.getMinimumSize());
+    await until('petite fenêtre', () => js(`innerWidth < 1000 && innerHeight < 680`));
+    const inView = (id) => js(`(() => { const e = document.getElementById('${id}'), r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`);
+    for (const id of ['btnGenerate', 'costHint']) assert.ok(await inView(id), `${id} caché sur un petit écran`);
+    assert.ok(await js(`Math.abs(document.querySelector('.action-bar').getBoundingClientRect().bottom - innerHeight) < 2`), 'du texte dépasse sous la barre');
+    await shot('9-petite-fenetre');
+    win.setSize(...size);
+    await until('taille remise', () => js(`innerHeight >= 680`));
     const pro = (await generate()).input;
     assert.equal(pro.elements[0].element_input_urls.length, 2);
     assert.match(pro.prompt, /garde ses lunettes/);

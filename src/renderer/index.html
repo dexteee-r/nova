@@ -111,17 +111,19 @@
         </div>
       </details>
 
-      <button id="btnGenerate" class="primary">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>
-        <span>Générer</span>
-      </button>
-      <div class="cost" id="costHint"></div>
-
-      <div id="status" class="status hidden">
-        <span class="spinner"></span>
-        <span id="statusText"></span>
+      <!-- Reste visible en bas du panneau, même sur un petit écran -->
+      <div class="action-bar">
+        <button id="btnGenerate" class="primary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>
+          <span>Générer</span>
+        </button>
+        <div class="cost" id="costHint"></div>
+        <div id="status" class="status hidden">
+          <span class="spinner"></span>
+          <span id="statusText"></span>
+        </div>
+        <div id="error" class="error hidden"></div>
       </div>
-      <div id="error" class="error hidden"></div>
     </section>
 
     <section class="gallery-wrap">
