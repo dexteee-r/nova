@@ -1,0 +1,121 @@
+// Quelle requête part chez kie, selon les références et la sortie choisies ?
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const plan = require('../src/plan');
+
+const img = (over = {}) => ({ kind: 'image', name: 'p.png', ext: 'png', size: 1000, ...over });
+const vid = (over = {}) => ({ kind: 'video', name: 'v.mp4', ext: 'mp4', size: 1000, duration: 6.4, width: 1920, height: 1080, ...over });
+const imgs = (n) => Array.from({ length: n }, () => img());
+const req = (output, refs = [], over = {}) => ({ output, refs, prompt: ' un chat ', options: {}, ...over });
+const urls = (n) => Array.from({ length: n }, (_, i) => `https://x/${i}`);
+
+test('choix du mode pour chaque combinaison', () => {
+  const cases = [
+    ['image', [], null, 'img-text'],
+    ['image', imgs(1), null, 'img-ref'],
+    ['image', imgs(3), null, 'img-ref'],
+    ['image', imgs(1), 'mask', 'img-mask'],
+    ['image', [vid()], null, 'img-ref'],
+    ['image', [vid(), img()], 'mask', 'img-ref'], // masque + vidéo interdit par kie
+    ['video', [], null, 'vid-text'],
+    ['video', imgs(1), null, 'vid-frames'],
+    ['video', imgs(2), null, 'vid-frames'],
+    ['video', imgs(1), 'reference', 'vid-ref'],
+    ['video', imgs(3), 'frames', 'vid-ref'], // une transition n'a que 2 images
+    ['video', imgs(4), null, 'vid-omni-ref'],
+    ['video', [vid()], null, 'vid-edit'],
+    ['video', [vid(), ...imgs(5)], null, 'vid-edit'],
+  ];
+  for (const [output, refs, role, expected] of cases) {
+    assert.equal(plan.modeOf(req(output, refs, { role })), expected, `${output} + ${refs.length} réf. + ${role}`);
+  }
+});
+
+test('image : références et vidéo transmises', () => {
+  const r = req('image', [img(), img(), vid()], { options: { aspect: '16:9', resolution: '2K', outputFormat: 'webp' } });
+  assert.deepEqual(plan.buildTask(r, { images: urls(2), video: 'https://x/v' }), {
+    model: 'nano-banana-3',
+    input: { prompt: 'un chat', aspect_ratio: '16:9', resolution: '2K', background: 'auto', output_format: 'webp', image_input: urls(2), video_url: 'https://x/v' },
+  });
+});
+
+test('retouche : format et fond forcés à auto, comme kie l\'exige', () => {
+  const r = req('image', imgs(1), { role: 'mask', options: { aspect: '16:9', background: 'transparent' } });
+  const { input } = plan.buildTask(r, { images: urls(1), mask: 'https://x/m' });
+  assert.equal(input.aspect_ratio, 'auto');
+  assert.equal(input.background, 'auto');
+  assert.equal(input.mask_url, 'https://x/m');
+});
+
+test('vidéo Veo : début/fin, référence à 8 s, texte seul', () => {
+  const frames = plan.buildTask(req('video', imgs(2), { options: { duration: '4' } }), { images: urls(2) }).input;
+  assert.equal(frames.generation_type, 'FIRST_AND_LAST_FRAMES_2_VIDEO');
+  assert.equal(frames.duration, 4);
+  assert.deepEqual(frames.image_urls, urls(2));
+  const ref = plan.buildTask(req('video', imgs(3), { options: { duration: '4' } }), { images: urls(3) }).input;
+  assert.equal(ref.generation_type, 'REFERENCE_2_VIDEO');
+  assert.equal(ref.duration, 8);
+  const text = plan.buildTask(req('video')).input;
+  assert.equal(text.generation_type, 'TEXT_2_VIDEO');
+  assert.ok(!('image_urls' in text));
+});
+
+test('traduction et filigrane : envoyés à Veo seulement si demandés', () => {
+  const on = plan.buildTask(req('video', [], { options: { translate: true, watermark: ' Moi ' } })).input;
+  assert.equal(on.enable_translation, true);
+  assert.equal(on.watermark, 'Moi');
+  const off = plan.buildTask(req('video', [], { options: { translate: false, watermark: '  ' } })).input;
+  assert.ok(!('enable_translation' in off) && !('watermark' in off));
+});
+
+test('vidéo transformée : pas de durée, orientation gardée', () => {
+  const r = req('video', [vid({ width: 1080, height: 1920 }), img()], { options: { aspect: 'auto', resolution: '720p', duration: '8' } });
+  assert.deepEqual(plan.buildTask(r, { images: urls(1), video: 'https://x/v' }), {
+    model: 'google/gemini-omni-flash-1-2',
+    input: { prompt: 'un chat', aspect_ratio: '9:16', resolution: '720p', image_urls: urls(1), video_list: ['https://x/v'] },
+  });
+  assert.equal(plan.buildTask(req('video', imgs(4), { options: { duration: '5' } }), { images: urls(4) }).input.duration, 5);
+});
+
+test('coût estimé', () => {
+  const cost = (output, refs, options) => plan.credits(req(output, refs, { options }));
+  assert.equal(cost('image', [], { resolution: '1K' }), 4);
+  assert.equal(cost('image', [], { resolution: '8K' }), 18);
+  assert.equal(cost('video', [], { resolution: '720p', duration: '4' }), 30); // prix fixe par vidéo
+  assert.equal(cost('video', imgs(4), { resolution: '720p', duration: '5' }), 45);
+  assert.equal(cost('video', [vid()], { resolution: '720p' }), 63); // 6,4 s arrondies à 7
+  assert.equal(cost('video', [vid({ duration: 0 })], { resolution: '720p' }), null);
+});
+
+test('limites kie refusées avant de payer', () => {
+  const bad = (output, refs, pattern, options = {}) => assert.match(plan.validate(req(output, refs, { options })) || 'ACCEPTÉ', pattern);
+  bad('image', imgs(15), /14 images/);
+  bad('video', imgs(7), /6 images/);
+  bad('video', [vid(), ...imgs(6)], /5 images/);
+  bad('image', [vid(), vid()], /Une seule vidéo/);
+  bad('video', [vid({ duration: 15.2 })], /15 secondes/);
+  bad('video', [{ kind: 'video', youtube: 'https://youtu.be/abc' }], /YouTube/);
+  bad('image', [img({ ext: 'webp' })], /PNG ou JPEG/, { background: 'transparent' });
+  bad('image', [], /transparence/, { background: 'transparent', outputFormat: 'jpeg' });
+  bad('image', [img({ size: 60e6 })], /50 Mo/);
+  bad('video', [img({ size: 25e6 })], /20 Mo/);
+  bad('image', [vid({ duration: 601 })], /10 minutes/);
+  bad('image', [vid({ size: 101 * 1024 * 1024 })], /100 Mo/);
+  assert.match(plan.validate(req('image', imgs(14), { role: 'mask' })) || 'ACCEPTÉ', /13 images/); // le masque prend une place
+  assert.equal(plan.validate(req('image', imgs(13), { role: 'mask' })), null);
+  assert.equal(plan.validate(req('image', imgs(14))), null);
+  assert.equal(plan.validate(req('video', [vid({ duration: 15 }), ...imgs(5)])), null);
+  assert.equal(plan.validate(req('image', [{ kind: 'video', youtube: 'https://youtu.be/abc' }])), null);
+});
+
+test('liens YouTube', () => {
+  for (const ok of ['https://youtu.be/a', 'https://www.youtube.com/watch?v=a', 'https://m.youtube.com/watch?v=a']) assert.ok(plan.isYoutube(ok), ok);
+  for (const ko of ['', 'youtu.be/a', 'https://youtube.com.evil.net/a', 'javascript:alert(1)']) assert.ok(!plan.isYoutube(ko), ko);
+});
+
+test('tous les réglages proposés ont un prix', () => {
+  const all = [req('image'), req('image', imgs(1)), req('image', imgs(1), { role: 'mask' }), req('video'), req('video', imgs(1)), req('video', imgs(3)), req('video', imgs(5)), req('video', [vid()])];
+  for (const r of all) for (const resolution of plan.choices(r).resolutions) {
+    assert.ok(plan.credits({ ...r, options: { resolution, duration: '8' } }) > 0, `${plan.modeOf(r)} ${resolution}`);
+  }
+});

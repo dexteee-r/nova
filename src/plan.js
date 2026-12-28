@@ -1,0 +1,197 @@
+// plan.js — à partir de la sortie voulue et des références, décide quel mode kie
+// utiliser, vérifie les limites, estime le coût et construit la requête.
+// Aucune dépendance : chargé à la fois par le process principal (require) et par
+// l'interface (<script>), pour que le coût affiché corresponde à ce qui est envoyé.
+(function (root) {
+  const USD_PER_CREDIT = 0.005;
+  const MB = 1024 * 1024;
+
+  const VEO = 'Veo 3.1 Lite';
+  const NANO = 'Nano Banana 3';
+  const OMNI = 'Gemini Omni 1.2 Flash';
+
+  const MODES = {
+    'img-text': { engine: 'nano', model: NANO, label: 'Image depuis ta description' },
+    'img-ref': { engine: 'nano', model: NANO, label: 'Image à partir de tes références' },
+    'img-mask': { engine: 'nano', model: NANO, label: 'Retouche de la zone peinte' },
+    'vid-text': { engine: 'veo', model: VEO, label: 'Vidéo depuis ta description' },
+    'vid-frames': { engine: 'veo', model: VEO, label: 'Animation de ta photo' },
+    'vid-ref': { engine: 'veo', model: VEO, label: 'Vidéo inspirée de tes images' },
+    'vid-omni-ref': { engine: 'omni', model: OMNI, label: 'Vidéo inspirée de tes images' },
+    'vid-edit': { engine: 'omni', model: OMNI, label: 'Transformation de ta vidéo' },
+  };
+
+  const NANO_ASPECTS = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'];
+  const CREDITS = {
+    nano: { '1K': 4, '2K': 6, '4K': 9, '8K': 18 }, // par image
+    veo: { '720p': 30, '1080p': 35, '4k': 150 }, // par vidéo, quelle que soit la durée
+    omni: { '360p': 4, '720p': 9, '1080p': 10, '4k': 22 }, // par seconde
+  };
+
+  const images = (req) => (req.refs || []).filter((r) => r.kind === 'image');
+  const videos = (req) => (req.refs || []).filter((r) => r.kind === 'video');
+
+  // Usages possibles des images, dans l'ordre d'affichage (le 1er est le défaut).
+  function rolesFor(req) {
+    const n = images(req).length;
+    if (!n || videos(req).length) return [];
+    if (req.output === 'image') return ['edit', 'mask'];
+    return n <= 2 ? ['frames', 'reference'] : [];
+  }
+
+  function roleOf(req) {
+    const roles = rolesFor(req);
+    return roles.includes(req.role) ? req.role : roles[0] || null;
+  }
+
+  function modeOf(req) {
+    const n = images(req).length;
+    const v = videos(req).length;
+    const role = roleOf(req);
+    if (req.output === 'image') {
+      if (role === 'mask') return 'img-mask';
+      return n || v ? 'img-ref' : 'img-text';
+    }
+    if (v) return 'vid-edit';
+    if (!n) return 'vid-text';
+    if (role === 'frames') return 'vid-frames';
+    return n <= 3 ? 'vid-ref' : 'vid-omni-ref';
+  }
+
+  function labelOf(req) {
+    const mode = modeOf(req);
+    if (mode === 'vid-frames' && images(req).length === 2) return 'Transition entre tes 2 images';
+    return MODES[mode].label;
+  }
+
+  // Choix proposés pour ce mode ; une liste vide = réglage imposé par kie.
+  function choices(req) {
+    const mode = modeOf(req);
+    const engine = MODES[mode].engine;
+    if (engine === 'nano') {
+      return { aspects: mode === 'img-mask' ? [] : NANO_ASPECTS, resolutions: ['1K', '2K', '4K', '8K'], durations: [] };
+    }
+    if (engine === 'veo') {
+      return {
+        aspects: mode === 'vid-text' ? ['16:9', '9:16'] : ['Auto', '16:9', '9:16'],
+        resolutions: ['720p', '1080p', '4k'],
+        durations: mode === 'vid-ref' ? [] : [4, 6, 8],
+      };
+    }
+    return {
+      aspects: ['auto', '16:9', '9:16'],
+      resolutions: ['360p', '720p', '1080p', '4k'],
+      durations: mode === 'vid-edit' ? [] : [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    };
+  }
+
+  function isYoutube(url) {
+    try {
+      const u = new URL(url);
+      return /^https?:$/.test(u.protocol) && /^((www|m)\.)?youtube\.com$|^youtu\.be$/.test(u.hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  // Renvoie un message d'erreur en clair, ou null si la requête est valable.
+  function validate(req) {
+    const mode = modeOf(req);
+    const imgs = images(req);
+    const vids = videos(req);
+    const opts = req.options || {};
+
+    if (vids.length > 1) return 'Une seule vidéo de référence à la fois.';
+
+    if (req.output === 'image') {
+      const max = mode === 'img-mask' ? 13 : 14;
+      if (imgs.length > max) return `${max} images maximum pour créer une image.`;
+      const heavy = imgs.find((r) => r.size > 50 * MB);
+      if (heavy) return `« ${heavy.name} » dépasse 50 Mo.`;
+      if (mode !== 'img-mask' && opts.background && opts.background !== 'auto') {
+        if (imgs.some((r) => r.ext === 'webp')) return 'Avec un fond transparent ou opaque, tes images doivent être en PNG ou JPEG (pas WebP).';
+        if (opts.background === 'transparent' && opts.outputFormat === 'jpeg') return 'Le JPEG ne gère pas la transparence : choisis PNG ou WebP.';
+      }
+      if (vids[0] && vids[0].duration > 600) return 'La vidéo de référence doit durer 10 minutes maximum.';
+    } else {
+      const max = vids.length ? 5 : 6;
+      if (imgs.length > max) return `${max} images maximum pour créer une vidéo${vids.length ? ' avec une vidéo de référence' : ''}.`;
+      const heavy = imgs.find((r) => r.size > 20 * MB);
+      if (heavy) return `« ${heavy.name} » dépasse 20 Mo.`;
+      if (vids[0] && vids[0].youtube) return 'Un lien YouTube ne marche que pour créer une image. Pour créer une vidéo, ajoute un fichier vidéo.';
+      if (vids[0] && vids[0].duration > 15) return `Ta vidéo dure ${Math.ceil(vids[0].duration)} s : 15 secondes maximum pour la transformer.`;
+    }
+    if (vids[0] && vids[0].youtube && !isYoutube(vids[0].youtube)) return 'Ce lien YouTube n\'est pas valide.';
+    if (vids[0] && vids[0].size > 100 * MB) return 'La vidéo de référence dépasse 100 Mo.';
+    return null;
+  }
+
+  // Crédits estimés, ou null si on ne peut pas savoir (durée de la vidéo illisible).
+  function credits(req) {
+    const mode = modeOf(req);
+    const { engine } = MODES[mode];
+    const opts = req.options || {};
+    const rate = CREDITS[engine][opts.resolution];
+    if (!rate) return null;
+    if (engine !== 'omni') return rate;
+    const seconds = mode === 'vid-edit' ? Math.ceil(videos(req)[0].duration || 0) : Number(opts.duration);
+    return seconds ? rate * seconds : null;
+  }
+
+  function omniAspect(req, aspect) {
+    const v = videos(req)[0];
+    // Sans image de référence, kie traite "auto" comme 16:9 : une vidéo verticale
+    // serait recadrée. On déduit donc l'orientation de la vidéo elle-même.
+    if (aspect === 'auto' && v && v.width && v.height) return v.height > v.width ? '9:16' : '16:9';
+    return aspect;
+  }
+
+  // urls = { images: [], video, mask } : adresses publiques après envoi à kie.
+  function buildTask(req, urls = {}) {
+    const mode = modeOf(req);
+    const { engine } = MODES[mode];
+    const opts = req.options || {};
+    const imageUrls = urls.images || [];
+    const prompt = req.prompt.trim();
+
+    if (engine === 'nano') {
+      const masked = mode === 'img-mask';
+      const input = {
+        prompt,
+        aspect_ratio: masked ? 'auto' : opts.aspect || 'auto',
+        resolution: opts.resolution || '1K',
+        background: masked ? 'auto' : opts.background || 'auto',
+      };
+      if (opts.outputFormat && opts.outputFormat !== 'auto') input.output_format = opts.outputFormat;
+      if (imageUrls.length) input.image_input = imageUrls;
+      if (urls.video) input.video_url = urls.video;
+      if (masked) input.mask_url = urls.mask;
+      return { model: 'nano-banana-3', input };
+    }
+
+    if (engine === 'veo') {
+      const input = {
+        model: 'veo3_lite',
+        prompt,
+        generation_type: { 'vid-text': 'TEXT_2_VIDEO', 'vid-frames': 'FIRST_AND_LAST_FRAMES_2_VIDEO', 'vid-ref': 'REFERENCE_2_VIDEO' }[mode],
+        aspect_ratio: opts.aspect || '16:9',
+        resolution: opts.resolution || '720p',
+        duration: mode === 'vid-ref' ? 8 : Number(opts.duration) || 8, // référence : 8 s imposées
+      };
+      if (imageUrls.length) input.image_urls = imageUrls;
+      if (opts.translate) input.enable_translation = true;
+      if (opts.watermark && opts.watermark.trim()) input.watermark = opts.watermark.trim();
+      return { model: 'veo-3-1', input };
+    }
+
+    const input = { prompt, aspect_ratio: omniAspect(req, opts.aspect || 'auto'), resolution: opts.resolution || '720p' };
+    if (imageUrls.length) input.image_urls = imageUrls;
+    if (mode === 'vid-edit') input.video_list = [urls.video]; // pas de duration : kie suit la vidéo
+    else input.duration = Number(opts.duration) || 8;
+    return { model: 'google/gemini-omni-flash-1-2', input };
+  }
+
+  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, choices, isYoutube, validate, credits, buildTask };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.NovaPlan = api;
+})(typeof window !== 'undefined' ? window : globalThis);

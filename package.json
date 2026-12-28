@@ -1,0 +1,57 @@
+{
+  "name": "nova",
+  "productName": "Nova",
+  "version": "1.0.0",
+  "description": "Nova — générateur d'images et de vidéos IA (kie.ai, paiement à l'usage)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test --test-timeout=20000 test/kie.test.js test/plan.test.js",
+    "test:ui": "electron test/ui.js",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "author": "Nova",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "gsap": "^3.15.1"
+  },
+  "build": {
+    "appId": "app.nova.studio",
+    "productName": "Nova",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Nova",
+      "artifactName": "Nova-Installateur-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}
