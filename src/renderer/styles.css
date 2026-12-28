@@ -203,7 +203,7 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .card-foot .tag svg { width: 13px; height: 13px; color: var(--accent); }
 
 /* ---------- Modale ---------- */
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6);
+.modal { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.6);
   display: flex; align-items: center; justify-content: center; }
 .modal-box { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
   padding: 24px; width: 470px; max-width: 92vw; display: flex; flex-direction: column; gap: 10px; }

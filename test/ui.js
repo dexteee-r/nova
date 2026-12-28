@@ -63,6 +63,13 @@ app.whenReady().then(async () => {
     await shot('1-image');
     step('démarrage : image, coût affiché');
 
+    await click('#btnSettings');
+    await until('réglages ouverts', () => js(`getComputedStyle(document.getElementById('settingsModal')).opacity === '1'`));
+    assert.ok(await js(`(() => { const r = document.getElementById('btnGenerate').getBoundingClientRect(); return !!document.elementFromPoint(r.x + 20, r.y + r.height / 2).closest('#settingsModal'); })()`), 'le bouton Générer passe devant les réglages');
+    await shot('0-reglages');
+    await click('#btnCloseSettings');
+    step('réglages au premier plan');
+
     await add('photo.png', 'autre/photo.png');
     assert.match(await text('modeHint'), /références · Nano Banana 3/);
     assert.equal((await generate()).input.image_input.length, 2);
