@@ -25,6 +25,11 @@ test('choix du mode pour chaque combinaison', () => {
     ['video', imgs(4), null, 'vid-omni-ref'],
     ['video', [vid()], null, 'vid-edit'],
     ['video', [vid(), ...imgs(5)], null, 'vid-edit'],
+    ['video', [vid(), img()], null, 'vid-edit'],
+    ['video', [vid(), img()], 'replace', 'vid-replace'],
+    ['video', [vid(), ...imgs(2)], 'replace', 'vid-edit'], // une seule photo possible
+    ['video', [vid()], 'replace', 'vid-edit'],
+    ['image', [vid(), img()], 'replace', 'img-ref'],
   ];
   for (const [output, refs, role, expected] of cases) {
     assert.equal(plan.modeOf(req(output, refs, { role })), expected, `${output} + ${refs.length} réf. + ${role}`);
@@ -77,6 +82,25 @@ test('vidéo transformée : pas de durée, orientation gardée', () => {
   assert.equal(plan.buildTask(req('video', imgs(4), { options: { duration: '5' } }), { images: urls(4) }).input.duration, 5);
 });
 
+test('remplacer la personne : requête, prix et limites', () => {
+  const r = (v, i, resolution = '480p') => req('video', [vid(v), img(i)], { role: 'replace', prompt: '', options: { resolution, aspect: '9:16', duration: '8' } });
+  assert.deepEqual(plan.buildTask(r(), { images: urls(1), video: 'https://x/v' }), {
+    model: 'wan/2-2-animate-replace',
+    input: { video_url: 'https://x/v', image_url: 'https://x/0', resolution: '480p', nsfw_checker: true },
+  });
+  assert.equal(plan.needsPrompt(r()), false);
+  assert.equal(plan.needsPrompt(req('video', [vid(), img()])), true);
+  assert.equal(plan.credits(r({ duration: 11 })), 66);
+  assert.equal(plan.credits(r({ duration: 11 }, {}, '580p')), 104.5);
+  assert.equal(plan.credits(r({ duration: 11 }, {}, '720p')), 137.5);
+  const MB = 1024 * 1024;
+  assert.equal(plan.validate(r({ duration: 30, size: 10 * MB }, { size: 10 * MB })), null);
+  assert.match(plan.validate(r({ duration: 30.5 })) || 'ACCEPTÉ', /30 secondes/);
+  assert.match(plan.validate(r({ size: 10 * MB + 1 })) || 'ACCEPTÉ', /vidéo dépasse 10 Mo/);
+  assert.match(plan.validate(r({}, { size: 10 * MB + 1 })) || 'ACCEPTÉ', /photo dépasse 10 Mo/);
+  assert.match(plan.validate(r({ ext: 'webm' })) || 'ACCEPTÉ', /MP4 ou MOV/);
+});
+
 test('coût estimé', () => {
   const cost = (output, refs, options) => plan.credits(req(output, refs, { options }));
   assert.equal(cost('image', [], { resolution: '1K' }), 4);
@@ -114,7 +138,7 @@ test('liens YouTube', () => {
 });
 
 test('tous les réglages proposés ont un prix', () => {
-  const all = [req('image'), req('image', imgs(1)), req('image', imgs(1), { role: 'mask' }), req('video'), req('video', imgs(1)), req('video', imgs(3)), req('video', imgs(5)), req('video', [vid()])];
+  const all = [req('image'), req('image', imgs(1)), req('image', imgs(1), { role: 'mask' }), req('video'), req('video', imgs(1)), req('video', imgs(3)), req('video', imgs(5)), req('video', [vid()]), req('video', [vid(), img()], { role: 'replace' })];
   for (const r of all) for (const resolution of plan.choices(r).resolutions) {
     assert.ok(plan.credits({ ...r, options: { resolution, duration: '8' } }) > 0, `${plan.modeOf(r)} ${resolution}`);
   }

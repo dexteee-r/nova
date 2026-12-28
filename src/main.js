@@ -114,7 +114,7 @@ const MINUTE = 60 * 1000;
 ipcMain.handle('generate', async (_e, req) => {
   const { apiKey } = loadConfig();
   if (!apiKey) throw new Error('Aucune clé API kie enregistrée. Ouvre les réglages et colle ta clé.');
-  if (!req || !req.prompt || !req.prompt.trim()) throw new Error('Écris d\'abord une description de ce que tu veux.');
+  if (!req || (plan.needsPrompt(req) && !(req.prompt || '').trim())) throw new Error('Écris d\'abord une description de ce que tu veux.');
   const problem = plan.validate(req);
   if (problem) throw new Error(problem);
 

@@ -9,6 +9,7 @@
   const VEO = 'Veo 3.1 Lite';
   const NANO = 'Nano Banana 3';
   const OMNI = 'Gemini Omni 1.2 Flash';
+  const WAN = 'Wan 2.2 Animate';
 
   const MODES = {
     'img-text': { engine: 'nano', model: NANO, label: 'Image depuis ta description' },
@@ -19,6 +20,7 @@
     'vid-ref': { engine: 'veo', model: VEO, label: 'Vidéo inspirée de tes images' },
     'vid-omni-ref': { engine: 'omni', model: OMNI, label: 'Vidéo inspirée de tes images' },
     'vid-edit': { engine: 'omni', model: OMNI, label: 'Transformation de ta vidéo' },
+    'vid-replace': { engine: 'wan', model: WAN, label: 'Remplacement de la personne' },
   };
 
   const NANO_ASPECTS = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'];
@@ -26,6 +28,7 @@
     nano: { '1K': 4, '2K': 6, '4K': 9, '8K': 18 }, // par image
     veo: { '720p': 30, '1080p': 35, '4k': 150 }, // par vidéo, quelle que soit la durée
     omni: { '360p': 4, '720p': 9, '1080p': 10, '4k': 22 }, // par seconde
+    wan: { '480p': 6, '580p': 9.5, '720p': 12.5 }, // par seconde
   };
 
   const images = (req) => (req.refs || []).filter((r) => r.kind === 'image');
@@ -34,7 +37,9 @@
   // Usages possibles des images, dans l'ordre d'affichage (le 1er est le défaut).
   function rolesFor(req) {
     const n = images(req).length;
-    if (!n || videos(req).length) return [];
+    if (!n) return [];
+    // Une vidéo + une seule photo : on peut aussi remplacer la personne filmée.
+    if (videos(req).length) return req.output === 'video' && n === 1 ? ['transform', 'replace'] : [];
     if (req.output === 'image') return ['edit', 'mask'];
     return n <= 2 ? ['frames', 'reference'] : [];
   }
@@ -52,7 +57,7 @@
       if (role === 'mask') return 'img-mask';
       return n || v ? 'img-ref' : 'img-text';
     }
-    if (v) return 'vid-edit';
+    if (v) return role === 'replace' ? 'vid-replace' : 'vid-edit';
     if (!n) return 'vid-text';
     if (role === 'frames') return 'vid-frames';
     return n <= 3 ? 'vid-ref' : 'vid-omni-ref';
@@ -63,6 +68,9 @@
     if (mode === 'vid-frames' && images(req).length === 2) return 'Transition entre tes 2 images';
     return MODES[mode].label;
   }
+
+  // Le remplacement de personne ne prend aucune description.
+  const needsPrompt = (req) => modeOf(req) !== 'vid-replace';
 
   // Choix proposés pour ce mode ; une liste vide = réglage imposé par kie.
   function choices(req) {
@@ -78,6 +86,7 @@
         durations: mode === 'vid-ref' ? [] : [4, 6, 8],
       };
     }
+    if (engine === 'wan') return { aspects: [], resolutions: ['480p', '580p', '720p'], durations: [] }; // format et durée suivent la vidéo
     return {
       aspects: ['auto', '16:9', '9:16'],
       resolutions: ['360p', '720p', '1080p', '4k'],
@@ -119,6 +128,13 @@
       const heavy = imgs.find((r) => r.size > 20 * MB);
       if (heavy) return `« ${heavy.name} » dépasse 20 Mo.`;
       if (vids[0] && vids[0].youtube) return 'Un lien YouTube ne marche que pour créer une image. Pour créer une vidéo, ajoute un fichier vidéo.';
+      if (mode === 'vid-replace') {
+        if (!['mp4', 'mov'].includes(vids[0].ext)) return 'Pour remplacer la personne, la vidéo doit être en MP4 ou MOV.';
+        if (vids[0].duration > 30) return `Ta vidéo dure ${Math.ceil(vids[0].duration)} s : 30 secondes maximum pour remplacer la personne.`;
+        if (vids[0].size > 10 * MB) return 'Pour remplacer la personne : la vidéo dépasse 10 Mo.';
+        if (imgs[0].size > 10 * MB) return 'Pour remplacer la personne : la photo dépasse 10 Mo.';
+        return null;
+      }
       if (vids[0] && vids[0].duration > 15) return `Ta vidéo dure ${Math.ceil(vids[0].duration)} s : 15 secondes maximum pour la transformer.`;
     }
     if (vids[0] && vids[0].youtube && !isYoutube(vids[0].youtube)) return 'Ce lien YouTube n\'est pas valide.';
@@ -133,8 +149,8 @@
     const opts = req.options || {};
     const rate = CREDITS[engine][opts.resolution];
     if (!rate) return null;
-    if (engine !== 'omni') return rate;
-    const seconds = mode === 'vid-edit' ? Math.ceil(videos(req)[0].duration || 0) : Number(opts.duration);
+    if (engine !== 'omni' && engine !== 'wan') return rate;
+    const seconds = videos(req).length ? Math.ceil(videos(req)[0].duration || 0) : Number(opts.duration);
     return seconds ? rate * seconds : null;
   }
 
@@ -152,7 +168,7 @@
     const { engine } = MODES[mode];
     const opts = req.options || {};
     const imageUrls = urls.images || [];
-    const prompt = req.prompt.trim();
+    const prompt = (req.prompt || '').trim();
 
     if (engine === 'nano') {
       const masked = mode === 'img-mask';
@@ -184,6 +200,13 @@
       return { model: 'veo-3-1', input };
     }
 
+    if (engine === 'wan') {
+      return {
+        model: 'wan/2-2-animate-replace',
+        input: { video_url: urls.video, image_url: imageUrls[0], resolution: opts.resolution || '480p', nsfw_checker: true },
+      };
+    }
+
     const input = { prompt, aspect_ratio: omniAspect(req, opts.aspect || 'auto'), resolution: opts.resolution || '720p' };
     if (imageUrls.length) input.image_urls = imageUrls;
     if (mode === 'vid-edit') input.video_list = [urls.video]; // pas de duration : kie suit la vidéo
@@ -191,7 +214,7 @@
     return { model: 'google/gemini-omni-flash-1-2', input };
   }
 
-  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, choices, isYoutube, validate, credits, buildTask };
+  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, needsPrompt, choices, isYoutube, validate, credits, buildTask };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NovaPlan = api;
 })(typeof window !== 'undefined' ? window : globalThis);

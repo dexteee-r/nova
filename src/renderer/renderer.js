@@ -80,10 +80,12 @@ function refresh() {
 
   const choices = Plan.choices(req);
   fillSelect($('aspect'), choices.aspects, (v) => ASPECT_LABELS[v]);
-  fillSelect($('resolution'), choices.resolutions, (v) => v.toUpperCase().replace('P', 'p'), DEFAULTS.resolution);
+  fillSelect($('resolution'), choices.resolutions, (v) => v.toUpperCase().replace('P', 'p'), mode === 'vid-replace' ? ['480p'] : DEFAULTS.resolution);
   fillSelect($('duration'), choices.durations, (v) => `${v} s`, DEFAULTS.duration);
   document.querySelectorAll('.adv-group').forEach((g) => g.classList.toggle('hidden', g.dataset.engine !== engine));
-  $('advanced').classList.toggle('hidden', engine === 'omni'); // aucun réglage avancé pour ce modèle
+  $('advanced').classList.toggle('hidden', !['nano', 'veo'].includes(engine)); // les autres n'ont aucun réglage avancé
+  $('replaceHint').classList.toggle('hidden', mode !== 'vid-replace');
+  ['promptLabel', 'prompt'].forEach((id) => $(id).classList.toggle('hidden', !Plan.needsPrompt(req)));
   $('backgroundField').classList.toggle('hidden', mode === 'img-mask');
 
   $('prompt').placeholder = {
@@ -110,7 +112,7 @@ function updateSummary(model) {
     const usd = (credits * Plan.USD_PER_CREDIT).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
     const price = document.createElement('b');
     price.textContent = `≈ ${usd} $`;
-    $('costHint').replaceChildren('Coût estimé : ', price, ` · ${credits} crédits`);
+    $('costHint').replaceChildren('Coût estimé : ', price, ` · ${credits.toLocaleString('fr-FR')} crédits`);
   }
 }
 
@@ -205,6 +207,8 @@ function renderRoles(req, role) {
     mask: 'Retoucher une zone',
     frames: n === 2 ? 'Transition 1 → 2' : 'Animer la photo',
     reference: 'S\'en inspirer',
+    transform: 'Transformer la vidéo',
+    replace: 'Remplacer la personne',
   };
   $('roles').classList.toggle('hidden', !roles.length);
   const buttons = roles.map((r) => {
@@ -345,7 +349,7 @@ function setBusy(busy) {
 $('btnGenerate').addEventListener('click', async () => {
   clearError();
   const req = currentRequest();
-  if (!req.prompt.trim()) return showError('Écris d\'abord une description.');
+  if (Plan.needsPrompt(req) && !req.prompt.trim()) return showError('Écris d\'abord une description.');
   if (Plan.modeOf(req) === 'img-mask') {
     if (!state.mask) return showError('Peins d\'abord la zone à modifier.');
     req.mask = state.mask;

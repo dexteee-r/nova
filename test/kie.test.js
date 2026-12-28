@@ -55,6 +55,13 @@ test('un échec kie remonte sa raison, et l\'attente finit par expirer', async (
   await assert.rejects(kie.waitForResult('k', 't', { intervalMs: 1, timeoutMs: 20 }), /payer deux fois/);
 });
 
+test('un refus de Google est expliqué en français', async () => {
+  const fail = (failMsg) => { globalThis.fetch = async () => reply({ code: 200, data: { state: 'fail', failMsg } }); return kie.waitForResult('k', 't', { intervalMs: 1 }); };
+  await assert.rejects(fail('Our policies prevent editing or generating speech for people in uploaded videos.'), /Remplacer la personne/);
+  await assert.rejects(fail('Blocked by our safety policy'), (e) => /règles du modèle/.test(e.message) && /Blocked by/.test(e.message) && !/Remplacer/.test(e.message));
+  await assert.rejects(fail('internal error'), /Génération échouée : internal error/);
+});
+
 test('chaque envoi a un nom unique et le bon type', async () => {
   const sent = [];
   globalThis.fetch = async (_url, { body }) => { sent.push(body); return reply({ code: 200, data: { downloadUrl: 'https://x/up' } }); };

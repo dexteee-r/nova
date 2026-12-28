@@ -91,6 +91,17 @@ async function getTask(apiKey, taskId) {
   return body.data;
 }
 
+// Les refus des modèles arrivent en anglais : on explique les plus courants.
+function explainFailure(msg) {
+  if (/people in uploaded videos/i.test(msg)) {
+    return 'Google refuse de modifier une personne dans une vidéo. Avec une vidéo et une seule photo, choisis « Remplacer la personne ». Tu n\'as rien payé.';
+  }
+  if (/polic|safety|prohibited|sensitive/i.test(msg)) {
+    return `Refusé par les règles du modèle : change ta description ou tes références. Tu n'as rien payé. (${msg})`;
+  }
+  return `Génération échouée : ${msg}`;
+}
+
 async function waitForResult(apiKey, taskId, opts = {}) {
   const intervalMs = opts.intervalMs || 3000;
   const timeoutMs = opts.timeoutMs || 300000;
@@ -121,7 +132,7 @@ async function waitForResult(apiKey, taskId, opts = {}) {
       return { urls, data };
     }
     if (state === 'fail') {
-      throw new Error(`Génération échouée : ${data.failMsg || data.failCode || 'raison inconnue'}`);
+      throw new Error(explainFailure(data.failMsg || data.failCode || 'raison inconnue'));
     }
     if (Date.now() - start > timeoutMs) {
       throw new Error('kie met trop de temps à répondre. La génération continue peut-être : regarde sur kie.ai/logs avant de relancer, pour ne pas payer deux fois.');

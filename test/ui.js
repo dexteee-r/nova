@@ -82,6 +82,20 @@ app.whenReady().then(async () => {
     assert.equal(edit.aspect_ratio, '9:16');
     assert.equal(edit.video_list.length, 1);
     assert.ok(!('duration' in edit));
+    await role('Remplacer la personne');
+    assert.equal(await visible('#prompt'), false);
+    assert.equal(await visible('#replaceHint'), true);
+    assert.equal(await visible('#aspect'), false);
+    assert.match(await text('costHint'), /18 crédits/); // 3 s x 6
+    await js(`document.getElementById('prompt').value = ''`);
+    await shot('6-remplacer');
+    const swap = await generate();
+    assert.equal(swap.model, 'wan/2-2-animate-replace');
+    assert.ok(swap.input.video_url && swap.input.image_url && swap.input.video_url !== swap.input.image_url);
+    await role('Transformer la vidéo');
+    assert.equal(await visible('#prompt'), true);
+    await js(`document.getElementById('prompt').value = 'test'`);
+    step('remplacer la personne, sans description');
     await click('[data-output="image"]');
     const fromVideo = (await generate()).input;
     assert.ok(fromVideo.video_url && fromVideo.image_input.length === 1);
