@@ -37,9 +37,9 @@
   // Usages possibles des images, dans l'ordre d'affichage (le 1er est le défaut).
   function rolesFor(req) {
     const n = images(req).length;
+    // Proposé dès qu'une vidéo est là, même sans photo : sinon personne ne le trouve.
+    if (videos(req).length) return req.output === 'video' ? ['transform', 'replace'] : [];
     if (!n) return [];
-    // Une vidéo + une seule photo : on peut aussi remplacer la personne filmée.
-    if (videos(req).length) return req.output === 'video' && n === 1 ? ['transform', 'replace'] : [];
     if (req.output === 'image') return ['edit', 'mask'];
     return n <= 2 ? ['frames', 'reference'] : [];
   }
@@ -129,6 +129,8 @@
       if (heavy) return `« ${heavy.name} » dépasse 20 Mo.`;
       if (vids[0] && vids[0].youtube) return 'Un lien YouTube ne marche que pour créer une image. Pour créer une vidéo, ajoute un fichier vidéo.';
       if (mode === 'vid-replace') {
+        if (!imgs.length) return 'Ajoute une photo de la nouvelle personne.';
+        if (imgs.length > 1) return 'Pour remplacer la personne, garde une seule photo.';
         if (!['mp4', 'mov'].includes(vids[0].ext)) return 'Pour remplacer la personne, la vidéo doit être en MP4 ou MOV.';
         if (vids[0].duration > 30) return `Ta vidéo dure ${Math.ceil(vids[0].duration)} s : 30 secondes maximum pour remplacer la personne.`;
         if (vids[0].size > 10 * MB) return 'Pour remplacer la personne : la vidéo dépasse 10 Mo.';

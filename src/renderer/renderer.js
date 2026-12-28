@@ -84,6 +84,7 @@ function refresh() {
   fillSelect($('duration'), choices.durations, (v) => `${v} s`, DEFAULTS.duration);
   document.querySelectorAll('.adv-group').forEach((g) => g.classList.toggle('hidden', g.dataset.engine !== engine));
   $('advanced').classList.toggle('hidden', !['nano', 'veo'].includes(engine)); // les autres n'ont aucun réglage avancé
+  $('replaceTip').classList.toggle('hidden', state.output !== 'video' || state.refs.length > 0);
   $('replaceHint').classList.toggle('hidden', mode !== 'vid-replace');
   ['promptLabel', 'prompt'].forEach((id) => $(id).classList.toggle('hidden', !Plan.needsPrompt(req)));
   $('backgroundField').classList.toggle('hidden', mode === 'img-mask');
@@ -432,7 +433,8 @@ refresh();
 anim((g) => {
   g.from('.titlebar .brand', { y: -8, opacity: 0, duration: 0.4, ease: 'power2.out' });
   g.from('.top-actions .chip', { y: -8, opacity: 0, duration: 0.35, stagger: 0.06, ease: 'power2.out', delay: 0.05 });
-  g.from('.panel > *', { y: 12, opacity: 0, duration: 0.4, stagger: 0.05, ease: 'power2.out', delay: 0.08 });
+  // clearProps : sinon l'opacité laissée par GSAP empêche de griser le bouton bloqué.
+  g.from('.panel > *', { y: 12, opacity: 0, duration: 0.4, stagger: 0.05, ease: 'power2.out', delay: 0.08, clearProps: 'opacity,transform' });
 });
 (async () => {
   const s = await window.api.getSettings();

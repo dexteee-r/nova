@@ -26,27 +26,35 @@ const fixture = (f) => path.join(__dirname, 'fixtures', f);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shots = process.env.NOVA_SHOTS;
 
+// Attend une condition au lieu d'une durée fixe : un PC chargé est lent, pas en panne.
+async function until(what, check) {
+  for (const end = Date.now() + 15000; Date.now() < end; await sleep(50)) if (await check()) return;
+  throw new Error(`Jamais arrivé en 15 s : ${what}`);
+}
+
 app.whenReady().then(async () => {
   try {
-    await sleep(1800);
     const { webContents: wc } = BrowserWindow.getAllWindows()[0];
     const consoleErrors = [];
     wc.on('console-message', (e) => { if (e.level === 'error' && !/x\/result|ERR_/.test(e.message)) consoleErrors.push(e.message); });
     wc.debugger.attach();
     const js = (code) => wc.executeJavaScript(code);
+    await until('fenêtre prête', () => js(`!!document.getElementById('costHint')?.textContent && !window.gsap?.globalTimeline.getChildren().some((t) => t.isActive())`).catch(() => false));
     const click = async (sel) => { await js(`document.querySelector(${JSON.stringify(sel)}).click()`); await sleep(60); };
     const text = (id) => js(`document.getElementById('${id}').textContent`);
     const visible = (sel) => js(`!!document.querySelector(${JSON.stringify(sel)})?.offsetParent`);
     const role = async (label) => { await js(`[...document.querySelectorAll('.role')].find(b => b.textContent === ${JSON.stringify(label)}).click()`); await sleep(60); };
     const shot = async (name) => { if (shots) { await sleep(350); fs.writeFileSync(path.join(shots, `${name}.png`), (await wc.capturePage()).toPNG()); } };
+    const count = () => js(`document.querySelectorAll('.ref').length`);
     const add = async (...files) => {
+      const wanted = (await count()) + files.length;
       const { root } = await wc.debugger.sendCommand('DOM.getDocument');
       const { nodeId } = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#fileInput' });
       await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: files.map(fixture) });
-      await sleep(700);
+      await until(`${files} ajoutés`, async () => (await count()) === wanted);
     };
     const clear = async () => { while (await js(`document.querySelectorAll('.ref .remove').length`)) await click('.ref .remove'); };
-    const generate = async () => { await click('#btnGenerate'); await sleep(400); return sent.tasks.at(-1); };
+    const generate = async () => { await click('#btnGenerate'); await until('génération finie', () => js(`document.getElementById('status').classList.contains('hidden')`)); return sent.tasks.at(-1); };
     const step = (name) => console.log(`  OK  ${name}`);
     await js(`document.getElementById('prompt').value = 'test'`);
 
@@ -73,6 +81,16 @@ app.whenReady().then(async () => {
     assert.equal((await generate()).input.generation_type, 'REFERENCE_2_VIDEO');
     step('images -> vidéo : transition, inversion, inspiration');
 
+    await clear();
+    assert.equal(await visible('#replaceTip'), true);
+    await add('clip.mp4');
+    assert.equal(await visible('#replaceTip'), false);
+    await role('Remplacer la personne'); // proposé dès que la vidéo est là
+    assert.match(await text('modeHint'), /Ajoute une photo/);
+    assert.equal(await js(`document.getElementById('btnGenerate').disabled`), true);
+    await until('bouton bloqué et grisé', async () => (await js(`Number(getComputedStyle(document.getElementById('btnGenerate')).opacity)`)) < 0.7);
+    await shot('7-photo-demandee');
+    await role('Transformer la vidéo');
     await clear();
     await add('clip.mp4', 'photo.png');
     assert.match(await text('modeHint'), /Transformation de ta vidéo/);
@@ -125,14 +143,14 @@ app.whenReady().then(async () => {
     assert.equal(sent.tasks.length, before);
     assert.match(await text('error'), /Peins d'abord/);
     await click('#btnMask');
-    await sleep(300);
+    await until('pinceau ouvert', () => js(`document.getElementById('maskCanvas').getBoundingClientRect().width > 100`));
     const box = await js(`(() => { const r = document.getElementById('maskCanvas').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
     const at = (type, fx, fy) => wc.sendInputEvent({ type, x: Math.round(box.x + box.w * fx), y: Math.round(box.y + box.h * fy), button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
     at('mouseDown', 0.25, 0.5); at('mouseMove', 0.35, 0.5); at('mouseMove', 0.45, 0.5); at('mouseUp', 0.45, 0.5);
-    await sleep(200);
+    await until('trait peint', () => js(`(() => { const c = document.getElementById('maskCanvas'); return c.getContext('2d').getImageData(Math.round(c.width * 0.45), Math.round(c.height / 2), 1, 1).data[3] > 127; })()`));
     await shot('5-pinceau');
     await click('#btnSaveMask');
-    await sleep(300);
+    await until('zone validée', () => js(`document.getElementById('maskModal').classList.contains('hidden')`));
     assert.equal((await generate()).input.mask_url, 'https://x/mask');
     const mask = nativeImage.createFromBuffer(sent.masks.at(-1));
     assert.deepEqual(mask.getSize(), { width: 640, height: 480 });

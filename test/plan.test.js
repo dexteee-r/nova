@@ -27,8 +27,8 @@ test('choix du mode pour chaque combinaison', () => {
     ['video', [vid(), ...imgs(5)], null, 'vid-edit'],
     ['video', [vid(), img()], null, 'vid-edit'],
     ['video', [vid(), img()], 'replace', 'vid-replace'],
-    ['video', [vid(), ...imgs(2)], 'replace', 'vid-edit'], // une seule photo possible
-    ['video', [vid()], 'replace', 'vid-edit'],
+    ['video', [vid(), ...imgs(2)], 'replace', 'vid-replace'],
+    ['video', [vid()], 'replace', 'vid-replace'], // visible dès la vidéo ajoutée, la photo est demandée ensuite
     ['image', [vid(), img()], 'replace', 'img-ref'],
   ];
   for (const [output, refs, role, expected] of cases) {
@@ -98,6 +98,10 @@ test('remplacer la personne : requête, prix et limites', () => {
   assert.match(plan.validate(r({ duration: 30.5 })) || 'ACCEPTÉ', /30 secondes/);
   assert.match(plan.validate(r({ size: 10 * MB + 1 })) || 'ACCEPTÉ', /vidéo dépasse 10 Mo/);
   assert.match(plan.validate(r({}, { size: 10 * MB + 1 })) || 'ACCEPTÉ', /photo dépasse 10 Mo/);
+  const withImages = (n) => plan.validate(req('video', [vid(), ...imgs(n)], { role: 'replace' })) || 'ACCEPTÉ';
+  assert.match(withImages(0), /Ajoute une photo/);
+  assert.match(withImages(2), /une seule photo/);
+  assert.deepEqual(plan.rolesFor(req('video', [vid()])), ['transform', 'replace']);
   assert.match(plan.validate(r({ ext: 'webm' })) || 'ACCEPTÉ', /MP4 ou MOV/);
 });
 
