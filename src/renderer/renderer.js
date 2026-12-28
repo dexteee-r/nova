@@ -58,6 +58,8 @@ function fillSelect(el, values, label, defaults = []) {
   el.closest('label').classList.toggle('hidden', !values.length);
 }
 
+let shownMode = null;
+
 // Redessine tout ce qui dépend de la sortie, des références et des réglages.
 function refresh() {
   const req = currentRequest();
@@ -85,14 +87,17 @@ function refresh() {
   document.querySelectorAll('.adv-group').forEach((g) => g.classList.toggle('hidden', g.dataset.engine !== engine));
   $('advanced').classList.toggle('hidden', !['nano', 'veo'].includes(engine)); // les autres n'ont aucun réglage avancé
   $('replaceTip').classList.toggle('hidden', state.output !== 'video' || state.refs.length > 0);
-  $('replaceHint').classList.toggle('hidden', mode !== 'vid-replace');
-  ['promptLabel', 'prompt'].forEach((id) => $(id).classList.toggle('hidden', !Plan.needsPrompt(req)));
+  $('replaceHint').classList.toggle('hidden', !Plan.isReplace(mode));
+  $('promptLabel').textContent = Plan.needsPrompt(req) ? 'Décris ce que tu veux' : 'Consignes (facultatif)';
+  shownMode = mode;
   $('backgroundField').classList.toggle('hidden', mode === 'img-mask');
 
   $('prompt').placeholder = {
     'img-ref': 'Ex : mets cette personne dans un café parisien, lumière du matin',
     'img-mask': 'Ex : remplace le chapeau par une casquette rouge',
     'vid-frames': 'Décris le mouvement. Ex : la caméra avance doucement, la neige tombe',
+    'vid-replace': 'Ex : garde ses lunettes, mets-lui une veste rouge',
+    'vid-replace-pro': 'Ex : garde ses lunettes, mets-lui une veste rouge',
     'vid-edit': 'Ex : transforme la scène en dessin animé, garde les mêmes mouvements',
   }[mode] || 'Ex : un renard roux assis dans une forêt enneigée au coucher du soleil, style cinématique';
 
@@ -133,6 +138,15 @@ function readVideoInfo(url) {
   });
 }
 
+function readImageInfo(url) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => resolve({ width: 0, height: 0 });
+    image.src = url;
+  });
+}
+
 async function addFiles(files) {
   clearError();
   const rejected = [];
@@ -142,7 +156,7 @@ async function addFiles(files) {
     const path = kind && window.api.pathOf(file);
     if (!path) { rejected.push(file.name); continue; }
     const ref = { id: nextId++, kind, name: file.name, ext, size: file.size, path, url: URL.createObjectURL(file) };
-    if (kind === 'video') Object.assign(ref, await readVideoInfo(ref.url));
+    Object.assign(ref, await (kind === 'video' ? readVideoInfo : readImageInfo)(ref.url));
     state.refs.push(ref);
   }
   if (rejected.length) showError(`Format non pris en charge : ${rejected.join(', ')}. Utilise PNG, JPEG, WebP, MP4, MOV ou WebM.`);
@@ -233,6 +247,12 @@ function renderRoles(req, role) {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => { state.output = t.dataset.output; refresh(); }));
 ['aspect', 'resolution', 'duration'].forEach((id) => $(id).addEventListener('change', () => { state.picked[id] = $(id).value; refresh(); }));
 ['background', 'outputFormat'].forEach((id) => $(id).addEventListener('change', refresh));
+// Écrire une consigne peut changer de modèle, donc de prix. On ne redessine que si c'est le cas.
+$('prompt').addEventListener('input', () => {
+  const mode = Plan.modeOf(currentRequest());
+  if (mode === shownMode) updateSummary(Plan.MODES[mode].model);
+  else refresh();
+});
 
 $('btnAddRef').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', async (e) => {

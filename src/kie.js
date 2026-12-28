@@ -94,7 +94,7 @@ async function getTask(apiKey, taskId) {
 // Les refus des modèles arrivent en anglais : on explique les plus courants.
 function explainFailure(msg) {
   if (/people in uploaded videos/i.test(msg)) {
-    return 'Google refuse de modifier une personne dans une vidéo. Choisis plutôt « Remplacer la personne », avec une seule photo. Tu n\'as rien payé.';
+    return 'Google refuse de modifier une personne dans une vidéo. Choisis plutôt « Remplacer la personne », avec une photo de la nouvelle personne. Tu n\'as rien payé.';
   }
   if (/polic|safety|prohibited|sensitive/i.test(msg)) {
     return `Refusé par les règles du modèle : change ta description ou tes références. Tu n'as rien payé. (${msg})`;

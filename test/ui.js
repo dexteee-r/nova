@@ -100,20 +100,38 @@ app.whenReady().then(async () => {
     assert.equal(edit.aspect_ratio, '9:16');
     assert.equal(edit.video_list.length, 1);
     assert.ok(!('duration' in edit));
+    const type = (value) => js(`(() => { const p = document.getElementById('prompt'); p.value = ${JSON.stringify(value)}; p.dispatchEvent(new Event('input')); })()`);
     await role('Remplacer la personne');
-    assert.equal(await visible('#prompt'), false);
+    await type('');
+    assert.match(await text('promptLabel'), /Consignes \(facultatif\)/);
     assert.equal(await visible('#replaceHint'), true);
     assert.equal(await visible('#aspect'), false);
     assert.match(await text('costHint'), /18 crédits/); // 3 s x 6
-    await js(`document.getElementById('prompt').value = ''`);
     await shot('6-remplacer');
     const swap = await generate();
     assert.equal(swap.model, 'wan/2-2-animate-replace');
     assert.ok(swap.input.video_url && swap.input.image_url && swap.input.video_url !== swap.input.image_url);
+    step('remplacer la personne : une photo, sans consigne');
+
+    await clear();
+    await add('hd.mp4', 'photo.png');
+    assert.match(await text('modeHint'), /Wan/);
+    await type('garde ses lunettes'); // la consigne change le modèle et le prix en direct
+    assert.match(await text('modeHint'), /Kling/);
+    assert.match(await text('costHint'), /90,8 crédits/); // 4 s x 22,7
+    await add('autre/photo.png');
+    assert.ok(await js(`document.getElementById('costHint').getBoundingClientRect().bottom <= innerHeight`), 'coût caché sous la fenêtre');
+    await shot('8-remplacer-precis');
+    const pro = (await generate()).input;
+    assert.equal(pro.elements[0].element_input_urls.length, 2);
+    assert.match(pro.prompt, /garde ses lunettes/);
+    step('remplacer la personne : plusieurs photos et consignes');
+
+    await clear();
+    await add('clip.mp4', 'photo.png');
     await role('Transformer la vidéo');
-    assert.equal(await visible('#prompt'), true);
-    await js(`document.getElementById('prompt').value = 'test'`);
-    step('remplacer la personne, sans description');
+    await type('test');
+    assert.match(await text('promptLabel'), /Décris/);
     await click('[data-output="image"]');
     const fromVideo = (await generate()).input;
     assert.ok(fromVideo.video_url && fromVideo.image_input.length === 1);

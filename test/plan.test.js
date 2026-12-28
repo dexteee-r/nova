@@ -26,9 +26,9 @@ test('choix du mode pour chaque combinaison', () => {
     ['video', [vid()], null, 'vid-edit'],
     ['video', [vid(), ...imgs(5)], null, 'vid-edit'],
     ['video', [vid(), img()], null, 'vid-edit'],
-    ['video', [vid(), img()], 'replace', 'vid-replace'],
-    ['video', [vid(), ...imgs(2)], 'replace', 'vid-replace'],
-    ['video', [vid()], 'replace', 'vid-replace'], // visible dès la vidéo ajoutée, la photo est demandée ensuite
+    ['video', [vid(), img()], 'replace', 'vid-replace-pro'], // req() contient une consigne
+    ['video', [vid(), ...imgs(2)], 'replace', 'vid-replace-pro'],
+    ['video', [vid()], 'replace', 'vid-replace-pro'], // visible dès la vidéo ajoutée, la photo est demandée ensuite
     ['image', [vid(), img()], 'replace', 'img-ref'],
   ];
   for (const [output, refs, role, expected] of cases) {
@@ -98,11 +98,50 @@ test('remplacer la personne : requête, prix et limites', () => {
   assert.match(plan.validate(r({ duration: 30.5 })) || 'ACCEPTÉ', /30 secondes/);
   assert.match(plan.validate(r({ size: 10 * MB + 1 })) || 'ACCEPTÉ', /vidéo dépasse 10 Mo/);
   assert.match(plan.validate(r({}, { size: 10 * MB + 1 })) || 'ACCEPTÉ', /photo dépasse 10 Mo/);
-  const withImages = (n) => plan.validate(req('video', [vid(), ...imgs(n)], { role: 'replace' })) || 'ACCEPTÉ';
-  assert.match(withImages(0), /Ajoute une photo/);
-  assert.match(withImages(2), /une seule photo/);
+  assert.match(plan.validate(req('video', [vid()], { role: 'replace', prompt: '' })) || 'ACCEPTÉ', /Ajoute une photo/);
   assert.deepEqual(plan.rolesFor(req('video', [vid()])), ['transform', 'replace']);
   assert.match(plan.validate(r({ ext: 'webm' })) || 'ACCEPTÉ', /MP4 ou MOV/);
+});
+
+test('remplacer avec plusieurs photos ou des consignes : Kling', () => {
+  const r = (n, prompt = '', v = {}, i = {}, options = {}) => req('video', [vid({ duration: 11, ...v }), ...Array.from({ length: n }, () => img({ width: 800, height: 1000, ...i }))], { role: 'replace', prompt, options });
+  assert.equal(plan.modeOf(r(1, '   ')), 'vid-replace'); // des espaces ne sont pas une consigne
+  assert.equal(plan.modeOf(r(2)), 'vid-replace-pro');
+  assert.equal(plan.modeOf(r(1, 'garde ses lunettes')), 'vid-replace-pro');
+
+  // Plusieurs photos = un seul personnage vu sous plusieurs angles.
+  const many = plan.buildTask(r(3, 'garde ses lunettes'), { images: urls(3), video: 'https://x/v' });
+  assert.equal(many.model, 'kling-3.0-omni/transformation');
+  assert.deepEqual(many.input.video_urls, ['https://x/v']);
+  assert.equal(many.input.elements.length, 1);
+  assert.deepEqual(many.input.elements[0].element_input_urls, urls(3));
+  assert.ok(many.input.prompt.includes(`@${many.input.elements[0].name}`));
+  assert.match(many.input.prompt, /garde ses lunettes/);
+  assert.equal(many.input.aspect_ratio, 'auto');
+  assert.equal(many.input.audio, false);
+  assert.ok(!('image_urls' in many.input) && !('duration' in many.input));
+
+  // Une seule photo : kie refuse un personnage à 1 image, et refuse « auto » avec image_urls.
+  const one = plan.buildTask(r(1, 'sourire', { width: 720, height: 1280 }), { images: urls(1), video: 'https://x/v' }).input;
+  assert.deepEqual(one.image_urls, urls(1));
+  assert.ok(!('elements' in one));
+  assert.equal(one.aspect_ratio, '9:16');
+  assert.equal(one.duration, '11');
+  assert.equal(plan.buildTask(r(1, 'x', { width: 1000, height: 1040 }), { images: urls(1) }).input.aspect_ratio, '1:1');
+
+  assert.equal(plan.credits(r(2, '', {}, {}, { resolution: '720p' })), 249.7);
+  assert.equal(plan.needsPrompt(r(2)), false);
+
+  const bad = (request, pattern) => assert.match(plan.validate(request) || 'ACCEPTÉ', pattern);
+  assert.equal(plan.validate(r(4)), null);
+  bad(r(5), /4 photos/);
+  bad(r(2, '', { duration: 15.6 }), /15 secondes/);
+  bad(r(2, '', { duration: 2.5 }), /3 secondes/);
+  bad(r(2, '', { width: 640, height: 360 }), /trop petite/);
+  bad(r(2, '', {}, { width: 200, height: 900 }), /300 pixels/);
+  bad(r(2, '', {}, { ext: 'webp' }), /PNG ou JPEG/);
+  bad(r(2, '', { ext: 'webm' }), /MP4 ou MOV/);
+  bad(r(2, 'a'.repeat(2501)), /consignes sont trop longues/);
 });
 
 test('coût estimé', () => {
@@ -142,7 +181,7 @@ test('liens YouTube', () => {
 });
 
 test('tous les réglages proposés ont un prix', () => {
-  const all = [req('image'), req('image', imgs(1)), req('image', imgs(1), { role: 'mask' }), req('video'), req('video', imgs(1)), req('video', imgs(3)), req('video', imgs(5)), req('video', [vid()]), req('video', [vid(), img()], { role: 'replace' })];
+  const all = [req('image'), req('image', imgs(1)), req('image', imgs(1), { role: 'mask' }), req('video'), req('video', imgs(1)), req('video', imgs(3)), req('video', imgs(5)), req('video', [vid()]), req('video', [vid(), img()], { role: 'replace' }), req('video', [vid(), img()], { role: 'replace', prompt: '' })];
   for (const r of all) for (const resolution of plan.choices(r).resolutions) {
     assert.ok(plan.credits({ ...r, options: { resolution, duration: '8' } }) > 0, `${plan.modeOf(r)} ${resolution}`);
   }

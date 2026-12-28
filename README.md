@@ -10,7 +10,7 @@ On choisit la sortie (image ou vidéo) et on ajoute des références si on veut.
 |---|---|---|
 | Aucune | depuis une description | depuis une description (Veo 3.1 Lite) |
 | Images | modifier, combiner (14 max), retoucher une zone peinte | animer 1 photo, transition entre 2, s'en inspirer (Veo jusqu'à 3 images, Gemini Omni 1.2 Flash de 4 à 6) |
-| Une vidéo | image tirée d'un fichier ou d'un lien YouTube | transformer la vidéo, 15 s max (Gemini Omni 1.2 Flash) ; avec une photo, remplacer la personne, 30 s max (Wan 2.2 Animate) |
+| Une vidéo | image tirée d'un fichier ou d'un lien YouTube | transformer la vidéo, 15 s max (Gemini Omni 1.2 Flash) ; avec une photo, remplacer la personne : 1 photo, 30 s max (Wan 2.2 Animate) ou jusqu'à 4 photos et des consignes, 15 s max, sans le son (Kling 3.0 Omni) |
 
 ## Commandes
 

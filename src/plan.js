@@ -10,6 +10,7 @@
   const NANO = 'Nano Banana 3';
   const OMNI = 'Gemini Omni 1.2 Flash';
   const WAN = 'Wan 2.2 Animate';
+  const KLING = 'Kling 3.0 Omni';
 
   const MODES = {
     'img-text': { engine: 'nano', model: NANO, label: 'Image depuis ta description' },
@@ -21,6 +22,7 @@
     'vid-omni-ref': { engine: 'omni', model: OMNI, label: 'Vidéo inspirée de tes images' },
     'vid-edit': { engine: 'omni', model: OMNI, label: 'Transformation de ta vidéo' },
     'vid-replace': { engine: 'wan', model: WAN, label: 'Remplacement de la personne' },
+    'vid-replace-pro': { engine: 'kling', model: KLING, label: 'Remplacement précis de la personne' },
   };
 
   const NANO_ASPECTS = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'];
@@ -29,6 +31,7 @@
     veo: { '720p': 30, '1080p': 35, '4k': 150 }, // par vidéo, quelle que soit la durée
     omni: { '360p': 4, '720p': 9, '1080p': 10, '4k': 22 }, // par seconde
     wan: { '480p': 6, '580p': 9.5, '720p': 12.5 }, // par seconde
+    kling: { '720p': 22.7, '1080p': 30.2, '4k': 75.5 }, // par seconde
   };
 
   const images = (req) => (req.refs || []).filter((r) => r.kind === 'image');
@@ -57,7 +60,11 @@
       if (role === 'mask') return 'img-mask';
       return n || v ? 'img-ref' : 'img-text';
     }
-    if (v) return role === 'replace' ? 'vid-replace' : 'vid-edit';
+    if (v && role === 'replace') {
+      // Wan (moins cher) ne lit ni texte ni 2e photo : on passe à Kling dès qu'il y en a.
+      return n > 1 || (req.prompt || '').trim() ? 'vid-replace-pro' : 'vid-replace';
+    }
+    if (v) return 'vid-edit';
     if (!n) return 'vid-text';
     if (role === 'frames') return 'vid-frames';
     return n <= 3 ? 'vid-ref' : 'vid-omni-ref';
@@ -69,8 +76,9 @@
     return MODES[mode].label;
   }
 
-  // Le remplacement de personne ne prend aucune description.
-  const needsPrompt = (req) => modeOf(req) !== 'vid-replace';
+  // Pour remplacer une personne, les consignes sont facultatives.
+  const isReplace = (mode) => mode === 'vid-replace' || mode === 'vid-replace-pro';
+  const needsPrompt = (req) => !isReplace(modeOf(req));
 
   // Choix proposés pour ce mode ; une liste vide = réglage imposé par kie.
   function choices(req) {
@@ -86,6 +94,7 @@
         durations: mode === 'vid-ref' ? [] : [4, 6, 8],
       };
     }
+    if (engine === 'kling') return { aspects: [], resolutions: ['720p', '1080p', '4k'], durations: [] };
     if (engine === 'wan') return { aspects: [], resolutions: ['480p', '580p', '720p'], durations: [] }; // format et durée suivent la vidéo
     return {
       aspects: ['auto', '16:9', '9:16'],
@@ -101,6 +110,18 @@
     } catch {
       return false;
     }
+  }
+
+  // Limites de Kling 3.0 Omni. Une dimension à 0 = illisible ici : on laisse kie décider.
+  function validateKling(video, imgs, prompt) {
+    if (imgs.length > 4) return '4 photos maximum pour remplacer la personne.';
+    if (video.duration > 15.5) return `Ta vidéo dure ${Math.ceil(video.duration)} s : 15 secondes maximum avec plusieurs photos ou des consignes.`;
+    if (video.duration && video.duration < 3) return 'La vidéo doit durer au moins 3 secondes.';
+    if (video.width && Math.min(video.width, video.height) < 700) return `Ta vidéo est trop petite (${video.width} × ${video.height}) : il faut au moins 700 pixels de côté. Sans consigne et avec une seule photo, elle passe.`;
+    if (imgs.some((r) => r.ext === 'webp')) return 'Tes photos doivent être en PNG ou JPEG (pas WebP).';
+    if (imgs.some((r) => r.width && Math.min(r.width, r.height) < 300)) return 'Une photo est trop petite : il faut au moins 300 pixels de côté.';
+    if ((prompt || '').trim().length > 2500) return 'Tes consignes sont trop longues : 2500 caractères maximum.';
+    return null;
   }
 
   // Renvoie un message d'erreur en clair, ou null si la requête est valable.
@@ -128,10 +149,10 @@
       const heavy = imgs.find((r) => r.size > 20 * MB);
       if (heavy) return `« ${heavy.name} » dépasse 20 Mo.`;
       if (vids[0] && vids[0].youtube) return 'Un lien YouTube ne marche que pour créer une image. Pour créer une vidéo, ajoute un fichier vidéo.';
-      if (mode === 'vid-replace') {
+      if (isReplace(mode)) {
         if (!imgs.length) return 'Ajoute une photo de la nouvelle personne.';
-        if (imgs.length > 1) return 'Pour remplacer la personne, garde une seule photo.';
         if (!['mp4', 'mov'].includes(vids[0].ext)) return 'Pour remplacer la personne, la vidéo doit être en MP4 ou MOV.';
+        if (mode === 'vid-replace-pro') return validateKling(vids[0], imgs, req.prompt);
         if (vids[0].duration > 30) return `Ta vidéo dure ${Math.ceil(vids[0].duration)} s : 30 secondes maximum pour remplacer la personne.`;
         if (vids[0].size > 10 * MB) return 'Pour remplacer la personne : la vidéo dépasse 10 Mo.';
         if (imgs[0].size > 10 * MB) return 'Pour remplacer la personne : la photo dépasse 10 Mo.';
@@ -151,9 +172,9 @@
     const opts = req.options || {};
     const rate = CREDITS[engine][opts.resolution];
     if (!rate) return null;
-    if (engine !== 'omni' && engine !== 'wan') return rate;
+    if (engine === 'nano' || engine === 'veo') return rate;
     const seconds = videos(req).length ? Math.ceil(videos(req)[0].duration || 0) : Number(opts.duration);
-    return seconds ? rate * seconds : null;
+    return seconds ? Math.round(rate * seconds * 10) / 10 : null;
   }
 
   function omniAspect(req, aspect) {
@@ -162,6 +183,35 @@
     // serait recadrée. On déduit donc l'orientation de la vidéo elle-même.
     if (aspect === 'auto' && v && v.width && v.height) return v.height > v.width ? '9:16' : '16:9';
     return aspect;
+  }
+
+  function closestAspect({ width, height }) {
+    if (!width || !height) return '16:9';
+    const gap = ([w, h]) => Math.abs(Math.log((width / height) / (w / h)));
+    return [[16, 9], [9, 16], [1, 1]].sort((a, b) => gap(a) - gap(b))[0].join(':');
+  }
+
+  function klingInput(req, prompt, urls, resolution) {
+    const video = videos(req)[0];
+    const several = urls.images.length > 1;
+    const who = several ? '@new_person' : 'the person shown in the reference image';
+    const input = {
+      prompt: `Replace the main person in the video with ${who}. Keep the original movements, camera, framing, lighting and background.${prompt ? ` Additional instructions: ${prompt}` : ''}`,
+      video_urls: [urls.video],
+      resolution,
+      audio: false, // imposé par kie quand il y a une vidéo
+    };
+    if (several) {
+      // Un seul personnage vu sous plusieurs angles (kie en demande 2 à 4).
+      input.elements = [{ name: 'new_person', description: 'The person who replaces the main person of the video', element_input_urls: urls.images }];
+      input.aspect_ratio = 'auto';
+    } else {
+      // Avec image_urls, kie refuse « auto » : on donne le format et la durée de la vidéo.
+      input.image_urls = urls.images;
+      input.aspect_ratio = closestAspect(video);
+      if (video.duration) input.duration = String(Math.min(15, Math.round(video.duration)));
+    }
+    return input;
   }
 
   // urls = { images: [], video, mask } : adresses publiques après envoi à kie.
@@ -202,6 +252,10 @@
       return { model: 'veo-3-1', input };
     }
 
+    if (engine === 'kling') {
+      return { model: 'kling-3.0-omni/transformation', input: klingInput(req, prompt, { ...urls, images: imageUrls }, opts.resolution || '720p') };
+    }
+
     if (engine === 'wan') {
       return {
         model: 'wan/2-2-animate-replace',
@@ -216,7 +270,7 @@
     return { model: 'google/gemini-omni-flash-1-2', input };
   }
 
-  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, needsPrompt, choices, isYoutube, validate, credits, buildTask };
+  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, isReplace, needsPrompt, choices, isYoutube, validate, credits, buildTask };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NovaPlan = api;
 })(typeof window !== 'undefined' ? window : globalThis);
