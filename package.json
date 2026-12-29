@@ -1,12 +1,12 @@
 {
   "name": "nova",
   "productName": "Nova",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "Nova — générateur d'images et de vidéos IA (kie.ai, paiement à l'usage)",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test --test-timeout=20000 test/kie.test.js test/plan.test.js",
+    "test": "node --test --test-timeout=20000 test/kie.test.js test/plan.test.js test/cut.test.js test/history.test.js",
     "test:ui": "electron test/ui.js",
     "dist": "electron-builder --win nsis --publish never"
   },
@@ -26,7 +26,10 @@
     },
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/@types/**/*",
+      "!node_modules/mediabunny/{src,dist/modules}/**/*",
+      "!node_modules/mediabunny/dist/bundles/!(mediabunny.node.cjs)"
     ],
     "electronLanguages": [
       "fr",
@@ -53,5 +56,8 @@
       "artifactName": "Nova-Installateur-${version}.${ext}",
       "deleteAppDataOnUninstall": false
     }
+  },
+  "dependencies": {
+    "mediabunny": "1.66.8"
   }
 }

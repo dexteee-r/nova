@@ -17,6 +17,10 @@
       <span class="brand-name">Nova</span>
     </div>
     <div class="top-actions">
+      <button id="btnBalance" class="chip hidden" title="Solde de ton compte kie. Clique pour l'actualiser.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13v4M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14" r="1"/></svg>
+        <span id="balanceText">Solde…</span>
+      </button>
       <button id="btnOpenFolder" class="chip" title="Ouvrir le dossier des créations">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         <span>Mes créations</span>
@@ -75,6 +79,8 @@
         <label id="durationField">Durée <select id="duration"></select></label>
       </div>
 
+      <p id="cutHint" class="mode-hint hidden"></p>
+
       <details class="advanced" id="advanced">
         <summary>Options avancées</summary>
         <div class="adv-body">
@@ -118,6 +124,7 @@
           <span>Générer</span>
         </button>
         <div class="cost" id="costHint"></div>
+        <div class="cost bad hidden" id="balanceWarning"></div>
         <div id="status" class="status hidden">
           <span class="spinner"></span>
           <span id="statusText"></span>
@@ -162,7 +169,7 @@
       <label class="field-label" for="apiKey">Clé API kie</label>
       <input id="apiKey" type="password" placeholder="colle ta clé kie ici" />
       <p class="hint">
-        Obtiens une clé sur <b>kie.ai/api-key</b>. Elle est stockée uniquement sur cet ordinateur.
+        Obtiens une clé sur <b>kie.ai/api-key</b>. Elle est chiffrée et reste sur cet ordinateur.
         <span id="keyStatus"></span>
       </p>
 
@@ -173,7 +180,7 @@
       </div>
 
       <div class="price-note">
-        <b>À l'usage (indicatif) :</b> image ≈ 0,02&nbsp;$ · vidéo 720p ≈ 0,15&nbsp;$ · transformer une vidéo ≈ 0,045&nbsp;$ par seconde.
+        <b>À l'usage (indicatif) :</b> image ≈ 0,02&nbsp;$ · vidéo 720p ≈ 0,15&nbsp;$ jusqu'à 8&nbsp;s, puis ≈ 0,045&nbsp;$ par seconde · transformer une vidéo ≈ 0,045&nbsp;$ par seconde.
         Les résultats sont effacés côté kie après 14&nbsp;jours — Nova les enregistre automatiquement chez toi.
       </div>
 

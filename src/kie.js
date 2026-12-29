@@ -33,7 +33,7 @@ async function kieJson(url, options) {
   }
   if (typeof body.code !== 'undefined' && Number(body.code) !== 200) {
     const msg = body.msg || body.message || 'erreur inconnue';
-    if (Number(body.code) === 401) throw new Error('Clé API kie refusée (401). Vérifie ta clé dans les réglages.');
+    if (Number(body.code) === 401) throw Object.assign(new Error('Clé API kie refusée (401). Vérifie ta clé dans les réglages.'), { badKey: true });
     if (Number(body.code) === 402) throw new Error('Crédits kie insuffisants (402). Recharge ton compte kie.');
     const err = new Error(`kie erreur ${body.code} : ${msg}`);
     err.transient = Number(body.code) === 429 || Number(body.code) >= 500;
@@ -43,6 +43,13 @@ async function kieJson(url, options) {
     throw new Error(`HTTP ${res.status} : ${text.slice(0, 200)}`);
   }
   return body;
+}
+
+// Solde du compte, en crédits (peut avoir des décimales).
+async function getCredits(apiKey) {
+  const body = await kieJson(`${API_BASE}/api/v1/chat/credit`, { method: 'GET', headers: authHeaders(apiKey) });
+  if (typeof body.data !== 'number') throw new Error('kie n\'a pas renvoyé le solde.');
+  return body.data;
 }
 
 async function createTask(apiKey, model, input) {
@@ -132,10 +139,11 @@ async function waitForResult(apiKey, taskId, opts = {}) {
       return { urls, data };
     }
     if (state === 'fail') {
-      throw new Error(explainFailure(data.failMsg || data.failCode || 'raison inconnue'));
+      // refused : la tâche est finie pour de bon, inutile de la garder pour réessayer.
+      throw Object.assign(new Error(explainFailure(data.failMsg || data.failCode || 'raison inconnue')), { refused: true });
     }
     if (Date.now() - start > timeoutMs) {
-      throw new Error('kie met trop de temps à répondre. La génération continue peut-être : regarde sur kie.ai/logs avant de relancer, pour ne pas payer deux fois.');
+      throw new Error('kie met trop de temps à répondre. La génération continue peut-être : clique sur « Réessayer » dans tes créations au lieu de la relancer, pour ne pas payer deux fois.');
     }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
@@ -172,7 +180,7 @@ function uploadFile(apiKey, localPath) {
 }
 
 async function downloadTo(url, destPath) {
-  const res = await fetch(url);
+  const res = await fetch(url).catch((e) => { throw new Error(`Téléchargement du résultat impossible (${e.message}). Vérifie ta connexion internet.`); });
   if (!res.ok) throw new Error(`Téléchargement du résultat échoué : HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   fs.writeFileSync(destPath, buf);
@@ -182,6 +190,7 @@ async function downloadTo(url, destPath) {
 module.exports = {
   API_BASE,
   UPLOAD_BASE,
+  getCredits,
   createTask,
   getTask,
   waitForResult,

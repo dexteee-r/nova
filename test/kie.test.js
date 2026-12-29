@@ -62,6 +62,26 @@ test('un refus de Google est expliqué en français', async () => {
   await assert.rejects(fail('internal error'), /Génération échouée : internal error/);
 });
 
+test('seul un vrai refus de kie est définitif', async () => {
+  const outcome = async (body, opts) => { globalThis.fetch = async () => reply(body); return kie.waitForResult('k', 't', { intervalMs: 1, ...opts }).catch((e) => !!e.refused); };
+  assert.equal(await outcome({ code: 200, data: { state: 'fail', failMsg: 'non' } }), true);
+  assert.equal(await outcome({ code: 200, data: { state: 'generating' } }, { timeoutMs: 10 }), false);
+  assert.equal(await outcome({ code: 401, msg: 'no' }), false);
+});
+
+test('solde : lu tel quel, une clé refusée est reconnue', async () => {
+  let asked;
+  globalThis.fetch = async (url, { headers }) => { asked = [url, headers.Authorization]; return reply({ code: 200, msg: 'success', data: 100.5 }); };
+  assert.equal(await kie.getCredits('k'), 100.5);
+  assert.deepEqual(asked, ['https://api.kie.ai/api/v1/chat/credit', 'Bearer k']);
+  globalThis.fetch = async () => reply({ code: 200, data: 0 });
+  assert.equal(await kie.getCredits('k'), 0);
+  globalThis.fetch = async () => reply({ code: 401, msg: 'no' });
+  await assert.rejects(kie.getCredits('k'), (e) => e.badKey === true);
+  globalThis.fetch = async () => reply({ code: 200, data: null });
+  await assert.rejects(kie.getCredits('k'), /solde/);
+});
+
 test('chaque envoi a un nom unique et le bon type', async () => {
   const sent = [];
   globalThis.fetch = async (_url, { body }) => { sent.push(body); return reply({ code: 200, data: { downloadUrl: 'https://x/up' } }); };

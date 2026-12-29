@@ -13,16 +13,16 @@
   const KLING = 'Kling 3.0 Omni';
 
   const MODES = {
-    'img-text': { engine: 'nano', model: NANO, label: 'Image depuis ta description' },
-    'img-ref': { engine: 'nano', model: NANO, label: 'Image à partir de tes références' },
-    'img-mask': { engine: 'nano', model: NANO, label: 'Retouche de la zone peinte' },
-    'vid-text': { engine: 'veo', model: VEO, label: 'Vidéo depuis ta description' },
-    'vid-frames': { engine: 'veo', model: VEO, label: 'Animation de ta photo' },
-    'vid-ref': { engine: 'veo', model: VEO, label: 'Vidéo inspirée de tes images' },
-    'vid-omni-ref': { engine: 'omni', model: OMNI, label: 'Vidéo inspirée de tes images' },
-    'vid-edit': { engine: 'omni', model: OMNI, label: 'Transformation de ta vidéo' },
-    'vid-replace': { engine: 'wan', model: WAN, label: 'Remplacement de la personne' },
-    'vid-replace-pro': { engine: 'kling', model: KLING, label: 'Remplacement précis de la personne' },
+    'img-text': { engine: 'nano', label: 'Image depuis ta description' },
+    'img-ref': { engine: 'nano', label: 'Image à partir de tes références' },
+    'img-mask': { engine: 'nano', label: 'Retouche de la zone peinte' },
+    'vid-text': { engine: 'veo', label: 'Vidéo depuis ta description' },
+    'vid-frames': { engine: 'veo', label: 'Animation de ta photo' },
+    'vid-ref': { engine: 'veo', label: 'Vidéo inspirée de tes images' },
+    'vid-omni-ref': { engine: 'omni', label: 'Vidéo inspirée de tes images' },
+    'vid-edit': { engine: 'omni', label: 'Transformation de ta vidéo' },
+    'vid-replace': { engine: 'wan', label: 'Remplacement de la personne' },
+    'vid-replace-pro': { engine: 'kling', label: 'Remplacement précis de la personne' },
   };
 
   const NANO_ASPECTS = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'];
@@ -80,6 +80,40 @@
   const isReplace = (mode) => mode === 'vid-replace' || mode === 'vid-replace-pro';
   const needsPrompt = (req) => !isReplace(modeOf(req));
 
+  const range = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+
+  // Au-delà de 8 s, Veo ne sait pas faire : Gemini Omni prend le relais.
+  const VEO_MAX = 8;
+  function engineOf(req) {
+    const { engine } = MODES[modeOf(req)];
+    return engine === 'veo' && Number((req.options || {}).duration) > VEO_MAX ? 'omni' : engine;
+  }
+  const modelOf = (req) => ({ nano: NANO, veo: VEO, omni: OMNI, wan: WAN, kling: KLING })[engineOf(req)];
+
+  // Transformer ou remplacer : kie suit la durée de la vidéo envoyée. Pour la choisir,
+  // Nova ne garde que les premières secondes (« full » = toute la vidéo).
+  const CUT_MIN = 3;
+  const CUT_MAX = { 'vid-edit': 15, 'vid-replace': 30, 'vid-replace-pro': 15 };
+  const FULL_MAX = { ...CUT_MAX, 'vid-replace-pro': 15.5 };
+  function cutChoices(req) {
+    const mode = modeOf(req);
+    const video = videos(req)[0];
+    if (!CUT_MAX[mode] || !video || !video.duration || !['mp4', 'mov'].includes(video.ext)) return [];
+    const cuts = range(CUT_MIN, Math.min(CUT_MAX[mode], Math.ceil(video.duration) - 1));
+    if (!cuts.length) return [];
+    return video.duration > FULL_MAX[mode] ? cuts : ['full', ...cuts];
+  }
+  function cutOf(req) {
+    const wanted = Number((req.options || {}).duration);
+    return cutChoices(req).includes(wanted) ? wanted : null;
+  }
+  // La vidéo telle qu'elle partira. Le poids après découpe est estimé ici, puis vérifié sur le vrai fichier.
+  function sentVideo(req) {
+    const video = videos(req)[0];
+    const cut = cutOf(req);
+    return cut ? { ...video, duration: cut, size: video.size * cut / video.duration } : video;
+  }
+
   // Choix proposés pour ce mode ; une liste vide = réglage imposé par kie.
   function choices(req) {
     const mode = modeOf(req);
@@ -91,15 +125,16 @@
       return {
         aspects: mode === 'vid-text' ? ['16:9', '9:16'] : ['Auto', '16:9', '9:16'],
         resolutions: ['720p', '1080p', '4k'],
-        durations: mode === 'vid-ref' ? [] : [4, 6, 8],
+        // « S'en inspirer » : 8 s imposées par Veo. Début + fin : 10 s maximum chez Omni.
+        durations: mode === 'vid-ref' ? [8, 10, 12, 15] : images(req).length === 2 ? [4, 6, 8, 10] : [4, 6, 8, 10, 12, 15],
       };
     }
-    if (engine === 'kling') return { aspects: [], resolutions: ['720p', '1080p', '4k'], durations: [] };
-    if (engine === 'wan') return { aspects: [], resolutions: ['480p', '580p', '720p'], durations: [] }; // format et durée suivent la vidéo
+    if (engine === 'kling') return { aspects: [], resolutions: ['720p', '1080p', '4k'], durations: cutChoices(req) };
+    if (engine === 'wan') return { aspects: [], resolutions: ['480p', '580p', '720p'], durations: cutChoices(req) }; // le format suit la vidéo
     return {
       aspects: ['auto', '16:9', '9:16'],
       resolutions: ['360p', '720p', '1080p', '4k'],
-      durations: mode === 'vid-edit' ? [] : [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      durations: mode === 'vid-edit' ? cutChoices(req) : range(3, 15),
     };
   }
 
@@ -128,7 +163,7 @@
   function validate(req) {
     const mode = modeOf(req);
     const imgs = images(req);
-    const vids = videos(req);
+    const vids = videos(req).length === 1 ? [sentVideo(req)] : videos(req);
     const opts = req.options || {};
 
     if (vids.length > 1) return 'Une seule vidéo de référence à la fois.';
@@ -167,20 +202,19 @@
 
   // Crédits estimés, ou null si on ne peut pas savoir (durée de la vidéo illisible).
   function credits(req) {
-    const mode = modeOf(req);
-    const { engine } = MODES[mode];
+    const engine = engineOf(req);
     const opts = req.options || {};
     const rate = CREDITS[engine][opts.resolution];
     if (!rate) return null;
     if (engine === 'nano' || engine === 'veo') return rate;
-    const seconds = videos(req).length ? Math.ceil(videos(req)[0].duration || 0) : Number(opts.duration);
+    const seconds = videos(req).length ? Math.ceil(sentVideo(req).duration || 0) : Number(opts.duration);
     return seconds ? Math.round(rate * seconds * 10) / 10 : null;
   }
 
   function omniAspect(req, aspect) {
-    const v = videos(req)[0];
-    // Sans image de référence, kie traite "auto" comme 16:9 : une vidéo verticale
-    // serait recadrée. On déduit donc l'orientation de la vidéo elle-même.
+    // Sans image de référence, kie traite "auto" comme 16:9 : une vidéo ou une photo de
+    // départ verticale serait recadrée. On déduit donc l'orientation du fichier lui-même.
+    const v = videos(req)[0] || (modeOf(req) === 'vid-frames' ? images(req)[0] : null);
     if (aspect === 'auto' && v && v.width && v.height) return v.height > v.width ? '9:16' : '16:9';
     return aspect;
   }
@@ -192,7 +226,7 @@
   }
 
   function klingInput(req, prompt, urls, resolution) {
-    const video = videos(req)[0];
+    const video = sentVideo(req);
     const several = urls.images.length > 1;
     const who = several ? '@new_person' : 'the person shown in the reference image';
     const input = {
@@ -217,7 +251,7 @@
   // urls = { images: [], video, mask } : adresses publiques après envoi à kie.
   function buildTask(req, urls = {}) {
     const mode = modeOf(req);
-    const { engine } = MODES[mode];
+    const engine = engineOf(req);
     const opts = req.options || {};
     const imageUrls = urls.images || [];
     const prompt = (req.prompt || '').trim();
@@ -263,14 +297,17 @@
       };
     }
 
-    const input = { prompt, aspect_ratio: omniAspect(req, opts.aspect || 'auto'), resolution: opts.resolution || '720p' };
-    if (imageUrls.length) input.image_urls = imageUrls;
+    const input = { prompt, aspect_ratio: omniAspect(req, (opts.aspect || 'auto').replace('Auto', 'auto')), resolution: opts.resolution || '720p' };
+    if (mode === 'vid-frames') {
+      input.first_frame_url = imageUrls[0];
+      if (imageUrls[1]) input.last_frame_url = imageUrls[1];
+    } else if (imageUrls.length) input.image_urls = imageUrls;
     if (mode === 'vid-edit') input.video_list = [urls.video]; // pas de duration : kie suit la vidéo
     else input.duration = Number(opts.duration) || 8;
     return { model: 'google/gemini-omni-flash-1-2', input };
   }
 
-  const api = { USD_PER_CREDIT, MODES, images, videos, rolesFor, roleOf, modeOf, labelOf, isReplace, needsPrompt, choices, isYoutube, validate, credits, buildTask };
+  const api = { USD_PER_CREDIT, MODES, engineOf, modelOf, cutOf, images, videos, rolesFor, roleOf, modeOf, labelOf, isReplace, needsPrompt, choices, isYoutube, validate, credits, buildTask };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NovaPlan = api;
 })(typeof window !== 'undefined' ? window : globalThis);

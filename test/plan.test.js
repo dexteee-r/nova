@@ -83,7 +83,7 @@ test('vidéo transformée : pas de durée, orientation gardée', () => {
 });
 
 test('remplacer la personne : requête, prix et limites', () => {
-  const r = (v, i, resolution = '480p') => req('video', [vid(v), img(i)], { role: 'replace', prompt: '', options: { resolution, aspect: '9:16', duration: '8' } });
+  const r = (v, i, resolution = '480p') => req('video', [vid(v), img(i)], { role: 'replace', prompt: '', options: { resolution, aspect: '9:16', duration: 'full' } });
   assert.deepEqual(plan.buildTask(r(), { images: urls(1), video: 'https://x/v' }), {
     model: 'wan/2-2-animate-replace',
     input: { video_url: 'https://x/v', image_url: 'https://x/0', resolution: '480p', nsfw_checker: true },
@@ -178,6 +178,66 @@ test('limites kie refusées avant de payer', () => {
 test('liens YouTube', () => {
   for (const ok of ['https://youtu.be/a', 'https://www.youtube.com/watch?v=a', 'https://m.youtube.com/watch?v=a']) assert.ok(plan.isYoutube(ok), ok);
   for (const ko of ['', 'youtu.be/a', 'https://youtube.com.evil.net/a', 'javascript:alert(1)']) assert.ok(!plan.isYoutube(ko), ko);
+});
+
+test('durée : les choix proposés selon le mode', () => {
+  const choices = (refs, over) => plan.choices(req('video', refs, over)).durations;
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  assert.deepEqual(choices([]), [4, 6, 8, 10, 12, 15]);
+  assert.deepEqual(choices(imgs(1)), [4, 6, 8, 10, 12, 15]);
+  assert.deepEqual(choices(imgs(2)), [4, 6, 8, 10]); // début + fin : 10 s maximum chez kie
+  assert.deepEqual(choices(imgs(2), { role: 'reference' }), [8, 10, 12, 15]);
+  assert.deepEqual(choices(imgs(5)), range(3, 15));
+  assert.deepEqual(choices([vid()]), ['full', 3, 4, 5, 6]); // vidéo de 6,4 s
+  assert.deepEqual(choices([vid({ duration: 3 })]), []); // rien à couper
+  assert.deepEqual(choices([vid({ duration: 0 })]), []); // durée illisible
+  assert.deepEqual(choices([vid({ duration: 9, ext: 'webm' })]), []); // on ne sait pas couper les WebM
+  // Trop longue : « toute la vidéo » disparaît, on coupe au maximum du modèle.
+  assert.deepEqual(choices([vid({ duration: 40 })]), range(3, 15));
+  assert.deepEqual(choices([vid({ duration: 40 }), img()], { role: 'replace', prompt: '' }), range(3, 30));
+  assert.deepEqual(choices([vid({ duration: 15.4 }), img()], { role: 'replace' }), ['full', ...range(3, 15)]);
+  assert.deepEqual(plan.choices(req('image', [vid()])).durations, []);
+});
+
+test('au-delà de 8 s, Veo laisse la place à Gemini Omni', () => {
+  const r = (n, duration, over = {}) => req('video', imgs(n), { ...over, options: { duration, resolution: '720p', aspect: n ? 'Auto' : '9:16', translate: true, watermark: 'Moi' } });
+  assert.equal(plan.engineOf(r(0, '8')), 'veo');
+  assert.equal(plan.engineOf(r(0, '10')), 'omni');
+  assert.equal(plan.credits(r(0, '8')), 30);
+  assert.equal(plan.credits(r(0, '10')), 90);
+  assert.deepEqual(plan.buildTask(r(0, '10')), {
+    model: 'google/gemini-omni-flash-1-2', input: { prompt: 'un chat', aspect_ratio: '9:16', resolution: '720p', duration: 10 },
+  });
+  // 1re et dernière image, pas des « références » : sinon la vidéo ne commencerait pas par la photo.
+  assert.deepEqual(plan.buildTask(r(2, '10'), { images: urls(2) }).input, {
+    prompt: 'un chat', aspect_ratio: 'auto', resolution: '720p', duration: 10, first_frame_url: 'https://x/0', last_frame_url: 'https://x/1',
+  });
+  const tall = r(1, '15');
+  Object.assign(tall.refs[0], { width: 800, height: 1200 });
+  const one = plan.buildTask(tall, { images: urls(1) }).input;
+  assert.equal(one.aspect_ratio, '9:16');
+  assert.ok(!('last_frame_url' in one) && !('image_urls' in one));
+  assert.deepEqual(plan.buildTask(r(3, '12'), { images: urls(3) }).input.image_urls, urls(3));
+  assert.equal(plan.engineOf(req('image', [], { options: { duration: '15' } })), 'nano');
+  assert.equal(plan.engineOf(req('video', [vid(), img()], { role: 'replace', prompt: '', options: { duration: '15' } })), 'wan');
+});
+
+test('garder les premières secondes : prix, limites et requête', () => {
+  const MB = 1024 * 1024;
+  const swap = (v, duration, prompt = '', i = {}) => req('video', [vid(v), img(i)], { role: 'replace', prompt, options: { resolution: '720p', duration } });
+  assert.equal(plan.cutOf(swap({ duration: 11 }, 'full')), null);
+  assert.equal(plan.cutOf(swap({ duration: 11 }, '3')), 3);
+  assert.equal(plan.cutOf(swap({ duration: 11 }, '12')), null); // plus long que la vidéo
+  assert.equal(plan.cutOf(req('image', [vid()], { options: { duration: '3' } })), null);
+  assert.equal(plan.credits(swap({ duration: 11 }, '3')), 37.5);
+  assert.equal(plan.credits(req('video', [vid()], { options: { resolution: '720p', duration: '3' } })), 27);
+  // Une vidéo trop longue ou trop lourde passe une fois coupée.
+  assert.equal(plan.validate(swap({ duration: 40, size: 30 * MB }, '5')), null);
+  assert.match(plan.validate(swap({ duration: 40, size: 80 * MB }, '30')) || 'ACCEPTÉ', /10 Mo/);
+  assert.match(plan.validate(swap({ duration: 40 }, 'full')) || 'ACCEPTÉ', /30 secondes/);
+  assert.equal(plan.validate(swap({ duration: 40 }, '3', 'sourire')), null);
+  assert.equal(plan.buildTask(swap({ duration: 11 }, '4', 'sourire'), { images: urls(1), video: 'v' }).input.duration, '4');
+  assert.ok(!('duration' in plan.buildTask(req('video', [vid()], { options: { duration: '3' } }), { video: 'v' }).input));
 });
 
 test('tous les réglages proposés ont un prix', () => {
